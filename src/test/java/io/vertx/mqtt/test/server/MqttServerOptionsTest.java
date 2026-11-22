@@ -16,12 +16,20 @@
 
 package io.vertx.mqtt.test.server;
 
+import io.vertx.core.json.JsonObject;
 import io.vertx.mqtt.MqttServerOptions;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 
 public class MqttServerOptionsTest {
+
+  @Test
+  public void testPortFromJson() {
+    assertEquals(1884, new MqttServerOptions(new JsonObject().put("port", 1884)).getPort());
+    assertEquals(0, new MqttServerOptions(new JsonObject().put("port", 0)).getPort());
+    assertEquals(MqttServerOptions.DEFAULT_PORT, new MqttServerOptions(new JsonObject()).getPort());
+  }
 
   @Test
   public void testCopyWebSocketNoContextOptions() {

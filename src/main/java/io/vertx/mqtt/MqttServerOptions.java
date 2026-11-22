@@ -79,12 +79,11 @@ public class MqttServerOptions extends NetServerOptions {
    */
   public MqttServerOptions() {
     super();
+    setPort(DEFAULT_PORT);
     init();
   }
 
   private void init() {
-    // override the default port
-    this.setPort(DEFAULT_PORT);
     this.maxMessageSize = DEFAULT_MAX_MESSAGE_SIZE;
     this.isAutoClientId = DEFAULT_AUTO_CLIENT_ID;
     this.maxClientIdLength = DEFAULT_MAX_CLIENT_ID_LENGTH;
@@ -105,6 +104,9 @@ public class MqttServerOptions extends NetServerOptions {
    */
   public MqttServerOptions(JsonObject json) {
     super(json);
+    if (!(json.getValue("port") instanceof Number)) {
+      setPort(DEFAULT_PORT);
+    }
     init();
 
     MqttServerOptionsConverter.fromJson(json, this);
