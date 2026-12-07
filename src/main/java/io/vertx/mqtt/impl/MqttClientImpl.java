@@ -393,11 +393,17 @@ public class MqttClientImpl implements MqttClient {
 
     soi.eventHandler(evt -> {
       if (evt == WebSocketClientProtocolHandler.ClientHandshakeStateEvent.HANDSHAKE_TIMEOUT) {
-        vertx.cancelTimer(timerId);
-        failWebSocketHandshake(soi, connectPromise, handshakeFailure, webSocketHandshakeTimeout());
+        // a timer that has already fired has failed the handshake
+        if (timerId < 0 || vertx.cancelTimer(timerId)) {
+          failWebSocketHandshake(soi, connectPromise, handshakeFailure, webSocketHandshakeTimeout());
+        }
       } else if (evt == WebSocketClientProtocolHandler.ClientHandshakeStateEvent.HANDSHAKE_COMPLETE) {
-        vertx.cancelTimer(timerId);
-        if (!connectPromise.future().isComplete()) {
+        // a timer that has already fired has failed the handshake and closed the socket, whose close handler has not
+        // run yet: the connect promise is still open, but there is nothing to send the CONNECT packet to
+        boolean timedOut = timerId >= 0 && !vertx.cancelTimer(timerId);
+        if (timedOut) {
+          log.debug("WebSocket handshake with " + handshaker.uri() + " completed after the handshake timeout");
+        } else if (!connectPromise.future().isComplete()) {
           log.debug("WebSocket handshake with " + handshaker.uri() + " completed");
           soi.exceptionHandler(this::handleException);
           sendConnect(userProperties);
