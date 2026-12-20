@@ -1,8 +1,13 @@
 package io.vertx.mqtt.test.client;
 
 import io.netty.handler.codec.mqtt.MqttQoS;
+import io.vertx.core.Handler;
+import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.internal.VertxInternal;
+import io.vertx.core.internal.VertxWrapper;
+import io.vertx.ext.unit.TestContext;
 import io.vertx.ext.unit.junit.VertxUnitRunner;
 import io.vertx.mqtt.MqttClient;
 import io.vertx.mqtt.MqttClientOptions;
@@ -46,6 +51,41 @@ public class MqttClientQoSTest {
   public void after() {
     server.close().await();
     vertx.close().await();
+  }
+
+  @Test
+  public void testStalePubrecTimeoutAfterIdReuse(TestContext ctx) {
+    Promise<Runnable> firstTimeout = Promise.promise();
+    Vertx clientVertx = new VertxWrapper((VertxInternal) vertx) {
+      @Override
+      public long setTimer(long delay, Handler<Long> handler) {
+        if (firstTimeout.future().isComplete()) {
+          return super.setTimer(delay, handler);
+        }
+        // Let the first timer fire, but defer its callback until the ID is reused.
+        return super.setTimer(1, id -> firstTimeout.complete(() -> handler.handle(id)));
+      }
+    };
+    server.endpointHandler(ep -> {
+      ep.publishHandler(msg -> firstTimeout.future().onSuccess(ignored -> msg.ack()));
+      ep.publishReleaseHandler(ep::publishComplete);
+      ep.accept();
+    });
+    server.listen(0).await();
+    client = MqttClient.create(clientVertx, new MqttClientOptions().setAutoKeepAlive(false).setAckTimeout(60));
+    var completed = ctx.async(2);
+    client.publishCompletionExpirationHandler(id -> ctx.fail("Unexpected expiration of " + id));
+    client.publishCompletionHandler(id -> {
+      ctx.assertEquals(41, id);
+      if (completed.count() == 2) {
+        client.publish(id, "test", Buffer.buffer(), MqttQoS.EXACTLY_ONCE, false, false).onFailure(ctx::fail);
+        firstTimeout.future().result().run();
+      }
+      completed.countDown();
+    });
+    client.connect(server.actualPort(), "localhost").await();
+    client.publish(41, "test", Buffer.buffer(), MqttQoS.EXACTLY_ONCE, false, false).await();
+    completed.awaitSuccess(5000);
   }
 
   @Test
