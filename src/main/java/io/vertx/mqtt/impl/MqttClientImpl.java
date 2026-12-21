@@ -1704,12 +1704,9 @@ public class MqttClientImpl implements MqttClient {
     }
   }
 
-  private void handlePubackTimeout(int packetId) {
-    ExpiringPacket expiredMessage;
+  private void handlePubackTimeout(ExpiringPacket packet) {
     synchronized (this) {
-      expiredMessage = qos1outbound.remove(packetId);
-
-      if (expiredMessage == null) {
+      if (!qos1outbound.remove(packet.packetId, packet)) {
         // the message has already been ACKed
         log.debug("PUBLISH expiration timer fired but QoS 1 message has already been PUBACKed by server");
         return;
@@ -1718,7 +1715,7 @@ public class MqttClientImpl implements MqttClient {
     }
     Handler<Integer> handler = publishCompletionExpirationHandler();
     if (handler != null) {
-      handler.handle(expiredMessage.packetId);
+      handler.handle(packet.packetId);
     }
   }
 
@@ -1755,12 +1752,9 @@ public class MqttClientImpl implements MqttClient {
     }
   }
 
-  private void handlePubcompTimeout(int packetId) {
-    ExpiringPacket expiredMessage;
+  private void handlePubcompTimeout(ExpiringPacket packet) {
     synchronized (this) {
-      expiredMessage = qos2outbound.remove(packetId);
-
-      if (expiredMessage == null) {
+      if (!qos2outbound.remove(packet.packetId, packet)) {
         log.debug("PUBCOMP expiration timer fired but QoS 2 message has already been PUBCOMPed by server");
         return;
       }
@@ -1768,7 +1762,7 @@ public class MqttClientImpl implements MqttClient {
     }
     Handler<Integer> handler = publishCompletionExpirationHandler();
     if (handler != null) {
-      handler.handle(expiredMessage.packetId);
+      handler.handle(packet.packetId);
     }
   }
 
@@ -1801,12 +1795,9 @@ public class MqttClientImpl implements MqttClient {
     this.publishRelease(pubrecMessageId);
   }
 
-  private void handlePubrecTimeout(int packetId) {
-    ExpiringPacket expiredMessage;
+  private void handlePubrecTimeout(ExpiringPacket packet) {
     synchronized (this) {
-      expiredMessage = qos2outbound.remove(packetId);
-
-      if (expiredMessage == null) {
+      if (!qos2outbound.remove(packet.packetId, packet)) {
         log.debug("PUBREC expiration timer fired but QoS 2 message has already been PUBRECed by server");
         return;
       }
@@ -1814,7 +1805,7 @@ public class MqttClientImpl implements MqttClient {
     }
     Handler<Integer> handler = publishCompletionExpirationHandler();
     if (handler != null) {
-      handler.handle(expiredMessage.packetId);
+      handler.handle(packet.packetId);
     }
   }
 
@@ -2222,10 +2213,10 @@ public class MqttClientImpl implements MqttClient {
      * @param timeoutHandler The handler to invoke once the client stops waiting for the server's ACK.
      * @param packetId The packet ID.
      */
-    ExpiringPacket(Handler<Integer> timeoutHandler, final int packetId) {
+    ExpiringPacket(Handler<ExpiringPacket> timeoutHandler, final int packetId) {
       this.packetId = packetId;
       if (options.getAckTimeout() > -1) {
-        this.timerId = vertx.setTimer(options.getAckTimeout() * 1000L, tid -> timeoutHandler.handle(packetId));
+        this.timerId = vertx.setTimer(options.getAckTimeout() * 1000L, tid -> timeoutHandler.handle(this));
       } else {
         // default MQTT client behavior,
         // don't start a timer for expiring the publish
