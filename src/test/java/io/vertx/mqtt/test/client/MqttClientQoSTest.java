@@ -1,5 +1,6 @@
 package io.vertx.mqtt.test.client;
 
+import io.netty.handler.codec.mqtt.MqttMessageType;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.vertx.core.Handler;
 import io.vertx.core.Promise;
@@ -54,21 +55,45 @@ public class MqttClientQoSTest {
   }
 
   @Test
+  public void testStalePubackTimeoutAfterIdReuse(TestContext ctx) {
+    testStaleTimeoutAfterIdReuse(ctx, MqttMessageType.PUBACK);
+  }
+
+  @Test
   public void testStalePubrecTimeoutAfterIdReuse(TestContext ctx) {
-    Promise<Runnable> firstTimeout = Promise.promise();
+    testStaleTimeoutAfterIdReuse(ctx, MqttMessageType.PUBREC);
+  }
+
+  @Test
+  public void testStalePubcompTimeoutAfterIdReuse(TestContext ctx) {
+    testStaleTimeoutAfterIdReuse(ctx, MqttMessageType.PUBCOMP);
+  }
+
+  private void testStaleTimeoutAfterIdReuse(TestContext ctx, MqttMessageType ack) {
+    MqttQoS qos = ack == MqttMessageType.PUBACK ? MqttQoS.AT_LEAST_ONCE : MqttQoS.EXACTLY_ONCE;
+    // Only PUBCOMP has a preceding timer for the same publish (PUBREC).
+    int targetTimer = ack == MqttMessageType.PUBCOMP ? 2 : 1;
+    Promise<Runnable> timeout = Promise.promise();
     Vertx clientVertx = new VertxWrapper((VertxInternal) vertx) {
+      private int timerCount;
+
       @Override
       public long setTimer(long delay, Handler<Long> handler) {
-        if (firstTimeout.future().isComplete()) {
+        if (++timerCount != targetTimer) {
           return super.setTimer(delay, handler);
         }
-        // Let the first timer fire, but defer its callback until the ID is reused.
-        return super.setTimer(1, id -> firstTimeout.complete(() -> handler.handle(id)));
+        // Let the timer fire, but defer its callback until the ID is reused.
+        return super.setTimer(1, id -> timeout.complete(() -> handler.handle(id)));
       }
     };
     server.endpointHandler(ep -> {
-      ep.publishHandler(msg -> firstTimeout.future().onSuccess(ignored -> msg.ack()));
-      ep.publishReleaseHandler(ep::publishComplete);
+      if (ack == MqttMessageType.PUBCOMP) {
+        ep.publishHandler(MqttPublishMessage::ack);
+        ep.publishReleaseHandler(id -> timeout.future().onSuccess(ignored -> ep.publishComplete(id)));
+      } else {
+        ep.publishHandler(msg -> timeout.future().onSuccess(ignored -> msg.ack()));
+        ep.publishReleaseHandler(ep::publishComplete);
+      }
       ep.accept();
     });
     server.listen(0).await();
@@ -78,14 +103,15 @@ public class MqttClientQoSTest {
     client.publishCompletionHandler(id -> {
       ctx.assertEquals(41, id);
       if (completed.count() == 2) {
-        client.publish(id, "test", Buffer.buffer(), MqttQoS.EXACTLY_ONCE, false, false).onFailure(ctx::fail);
-        firstTimeout.future().result().run();
+        client.publish(id, "test", Buffer.buffer(), qos, false, false).onFailure(ctx::fail);
+        timeout.future().result().run();
       }
       completed.countDown();
     });
     client.connect(server.actualPort(), "localhost").await();
-    client.publish(41, "test", Buffer.buffer(), MqttQoS.EXACTLY_ONCE, false, false).await();
+    client.publish(41, "test", Buffer.buffer(), qos, false, false).await();
     completed.awaitSuccess(5000);
+    client.disconnect().await();
   }
 
   @Test

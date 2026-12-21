@@ -638,8 +638,7 @@ public class MqttClientImpl implements MqttClient {
       publish = MqttMessageFactory.newMessage(fixedHeader, variableHeader, buf);
       switch (qosLevel) {
         case AT_LEAST_ONCE:
-          qos1outbound.put(variableHeader.packetId(),
-            new ExpiringPacket(packet -> handlePubackTimeout(packet.packetId), variableHeader.packetId()));
+          qos1outbound.put(variableHeader.packetId(), new ExpiringPacket(this::handlePubackTimeout, variableHeader.packetId()));
           countInflightQueue++;
           break;
         case EXACTLY_ONCE:
@@ -1197,8 +1196,7 @@ public class MqttClientImpl implements MqttClient {
 
     synchronized (this) {
       // todo: should check duplicates
-      qos2outbound.put(publishMessageId,
-        new ExpiringPacket(packet -> handlePubcompTimeout(packet.packetId), publishMessageId));
+      qos2outbound.put(publishMessageId, new ExpiringPacket(this::handlePubcompTimeout, publishMessageId));
     }
     Future<Void> write = this.write(pubrel);
 
@@ -1706,12 +1704,9 @@ public class MqttClientImpl implements MqttClient {
     }
   }
 
-  private void handlePubackTimeout(int packetId) {
-    ExpiringPacket expiredMessage;
+  private void handlePubackTimeout(ExpiringPacket packet) {
     synchronized (this) {
-      expiredMessage = qos1outbound.remove(packetId);
-
-      if (expiredMessage == null) {
+      if (!qos1outbound.remove(packet.packetId, packet)) {
         // the message has already been ACKed
         log.debug("PUBLISH expiration timer fired but QoS 1 message has already been PUBACKed by server");
         return;
@@ -1720,7 +1715,7 @@ public class MqttClientImpl implements MqttClient {
     }
     Handler<Integer> handler = publishCompletionExpirationHandler();
     if (handler != null) {
-      handler.handle(expiredMessage.packetId);
+      handler.handle(packet.packetId);
     }
   }
 
@@ -1757,12 +1752,9 @@ public class MqttClientImpl implements MqttClient {
     }
   }
 
-  private void handlePubcompTimeout(int packetId) {
-    ExpiringPacket expiredMessage;
+  private void handlePubcompTimeout(ExpiringPacket packet) {
     synchronized (this) {
-      expiredMessage = qos2outbound.remove(packetId);
-
-      if (expiredMessage == null) {
+      if (!qos2outbound.remove(packet.packetId, packet)) {
         log.debug("PUBCOMP expiration timer fired but QoS 2 message has already been PUBCOMPed by server");
         return;
       }
@@ -1770,7 +1762,7 @@ public class MqttClientImpl implements MqttClient {
     }
     Handler<Integer> handler = publishCompletionExpirationHandler();
     if (handler != null) {
-      handler.handle(expiredMessage.packetId);
+      handler.handle(packet.packetId);
     }
   }
 
